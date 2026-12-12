@@ -89,7 +89,12 @@ from todoist_tui.domain.arrange import (
     group_paths,
 )
 from todoist_tui.domain.attachments import AttachmentFiles
-from todoist_tui.domain.clipboard import Clipboard, XclipClipboard
+from todoist_tui.domain.clipboard import (
+    Clipboard,
+    ClipboardFailed,
+    TextClipboard,
+    XclipClipboard,
+)
 from todoist_tui.domain.clock import Clock, SystemClock
 from todoist_tui.domain.comment import Attachment
 from todoist_tui.domain.creation import NewChild
@@ -113,6 +118,7 @@ from todoist_tui.domain.repository import (
 )
 from todoist_tui.domain.search import SearchTerm
 from todoist_tui.domain.section import Section
+from todoist_tui.domain.snippets import snippets
 from todoist_tui.domain.task import TaskId
 from todoist_tui.domain.upload import (
     FileUploads,
@@ -171,6 +177,7 @@ from todoist_tui.tui.screens.schedule import (
     rescheduled,
 )
 from todoist_tui.tui.screens.search import SearchScreen
+from todoist_tui.tui.screens.snippet_picker import SnippetPickerScreen, snippet_label
 from todoist_tui.tui.screens.text_prompt import TextPromptScreen
 from todoist_tui.tui.screens.views import ViewsOutcome, ViewsScreen
 from todoist_tui.tui.theme import (
@@ -475,6 +482,7 @@ class TodoistApp(App[None]):
         image_pane: ImagePane = text_pane,
         uploads: Uploads | None = None,
         clipboard: Clipboard | None = None,
+        text_clipboard: TextClipboard | None = None,
     ) -> None:
         super().__init__()
         self.register_theme(TODOIST_THEME)
@@ -491,8 +499,10 @@ class TodoistApp(App[None]):
         # loaded before the app starts, where probing the terminal still works
         self._image_pane = image_pane
         self._uploads = uploads or FileUploads()
+        xclip = XclipClipboard()
         # not `_clipboard`: Textual's App keeps its own copied text under that
-        self._clipboard_images = clipboard or XclipClipboard()
+        self._clipboard_images = clipboard or xclip
+        self._clipboard_text = text_clipboard or xclip
         self._arrangement = Arrangement()  # current view's group/sort
         self._rows: list[TaskRow] = []  # last loaded rows, as the server has them
         self._visible: list[TaskRow] = []  # `_rows` with the outbox replayed on top
@@ -771,6 +781,32 @@ class TodoistApp(App[None]):
             self._set_status(f"Failed to copy the image: {error}")
             return
         self._set_status(f"Copied {image.file_name}")
+
+    def action_copy_snippet(self) -> None:
+        """A `code` snippet of the task onto the clipboard — the card's `c`. One
+        is copied at once; several are offered to pick from."""
+        row = self._cursor_row()
+        if row is None:
+            return
+        found = snippets(f"{row.content}\n{row.description}")
+        if not found:
+            self._set_status("No `code` on this task")
+        elif len(found) == 1:
+            self.run_worker(self._copy_snippet(found[0]))
+        else:
+            self._push(SnippetPickerScreen(found), self._on_snippet_picked)
+
+    def _on_snippet_picked(self, snippet: str | None) -> None:
+        if snippet is not None:
+            self.run_worker(self._copy_snippet(snippet))
+
+    async def _copy_snippet(self, snippet: str) -> None:
+        try:
+            await asyncio.to_thread(self._clipboard_text.copy_text, snippet)
+        except ClipboardFailed as error:
+            self._set_status(f"Failed to copy: {error}")
+            return
+        self._set_status(f"Copied {snippet_label(snippet)}")
 
     async def _fetch_file(self, attachment: Attachment) -> Path:
         return await self._attachments().local(attachment)

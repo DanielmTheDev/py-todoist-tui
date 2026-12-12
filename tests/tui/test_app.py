@@ -93,6 +93,7 @@ from todoist_tui.tui.screens.project_picker import ProjectPickerScreen
 from todoist_tui.tui.screens.reminders import RemindersScreen
 from todoist_tui.tui.screens.schedule import ScheduleScreen
 from todoist_tui.tui.screens.scrolling import ScrollBody
+from todoist_tui.tui.screens.snippet_picker import SnippetPickerScreen
 from todoist_tui.tui.screens.subtask_list import SubtaskList
 from todoist_tui.tui.screens.text_prompt import TextPromptScreen
 from todoist_tui.tui.screens.views import ViewsScreen
@@ -10126,3 +10127,121 @@ async def test_a_card_copy_that_fails_says_why() -> None:
         await pilot.pause()
 
         assert _status(app) == "Failed to copy the image: xclip is not installed"
+
+
+class _FakeTextClipboard:
+    def __init__(self, error: Exception | None = None) -> None:
+        self._error = error
+        self.copied: list[str] = []
+
+    def copy_text(self, text: str) -> None:
+        if self._error is not None:
+            raise self._error
+        self.copied.append(text)
+
+
+async def _press_c_on_card(app: TodoistApp, pilot: Pilot[None]) -> None:
+    await pilot.pause()
+    await settled(app)
+    await pilot.press("enter")
+    await pilot.pause()
+    await pilot.press("c")
+    await pilot.pause()
+
+
+@pytest.mark.anyio
+async def test_c_on_the_card_copies_the_task_s_only_snippet() -> None:
+    repo = FakeRepository([_noted("t1", "Run `uv run ruff format` first")], [])
+    clipboard = _FakeTextClipboard()
+    app = TodoistApp(repo, text_clipboard=clipboard)
+
+    async with app.run_test() as pilot:
+        await _press_c_on_card(app, pilot)
+        await settled(app)
+        await pilot.pause()
+
+        assert clipboard.copied == ["uv run ruff format"]
+        assert _status(app) == "Copied uv run ruff format"
+        assert isinstance(app.screen, TaskDetailScreen)  # the card came back
+
+
+@pytest.mark.anyio
+async def test_c_on_the_card_picks_among_several_snippets() -> None:
+    repo = FakeRepository(
+        [_noted("`make`", "then:\n```\ngit fetch\ngit rebase\n```")], []
+    )
+    clipboard = _FakeTextClipboard()
+    app = TodoistApp(repo, text_clipboard=clipboard)
+
+    async with app.run_test() as pilot:
+        await _press_c_on_card(app, pilot)
+        assert isinstance(app.screen, SnippetPickerScreen)
+        await pilot.press("2")  # the title's snippet is 1, the fence 2
+        await settled(app)
+        await pilot.pause()
+
+        assert clipboard.copied == ["git fetch\ngit rebase"]
+        assert _status(app) == "Copied git fetch …"
+        assert isinstance(app.screen, TaskDetailScreen)
+
+
+@pytest.mark.anyio
+async def test_cancelling_the_snippet_picker_copies_nothing() -> None:
+    repo = FakeRepository([_noted("t1", "`a` or `b`")], [])
+    clipboard = _FakeTextClipboard()
+    app = TodoistApp(repo, text_clipboard=clipboard)
+
+    async with app.run_test() as pilot:
+        await _press_c_on_card(app, pilot)
+        await pilot.press("escape")
+        await settled(app)
+        await pilot.pause()
+
+        assert clipboard.copied == []
+        assert isinstance(app.screen, TaskDetailScreen)
+
+
+@pytest.mark.anyio
+async def test_c_on_the_card_of_a_task_without_a_snippet_says_so() -> None:
+    repo = FakeRepository([_noted("t1", "plain words")], [])
+    clipboard = _FakeTextClipboard()
+    app = TodoistApp(repo, text_clipboard=clipboard)
+
+    async with app.run_test() as pilot:
+        await _press_c_on_card(app, pilot)
+        await settled(app)
+        await pilot.pause()
+
+        assert clipboard.copied == []
+        assert _status(app) == "No `code` on this task"
+
+
+@pytest.mark.anyio
+async def test_a_snippet_the_clipboard_refuses_is_reported() -> None:
+    repo = FakeRepository([_noted("t1", "`ls`")], [])
+    clipboard = _FakeTextClipboard(ClipboardFailed("xclip is not installed"))
+    app = TodoistApp(repo, text_clipboard=clipboard)
+
+    async with app.run_test() as pilot:
+        await _press_c_on_card(app, pilot)
+        await settled(app)
+        await pilot.pause()
+
+        assert _status(app) == "Failed to copy: xclip is not installed"
+
+
+@pytest.mark.anyio
+async def test_the_snippet_picker_moves_with_j_k_and_picks_with_enter() -> None:
+    repo = FakeRepository([_noted("t1", "`a` `b` `c`")], [])
+    clipboard = _FakeTextClipboard()
+    app = TodoistApp(repo, text_clipboard=clipboard)
+
+    async with app.run_test() as pilot:
+        await _press_c_on_card(app, pilot)
+        await pilot.press("9")  # numbers no snippet: the picker stays
+        assert isinstance(app.screen, SnippetPickerScreen)
+        await pilot.press("j", "j", "k", "enter")
+        await settled(app)
+        await pilot.pause()
+
+        assert clipboard.copied == ["b"]

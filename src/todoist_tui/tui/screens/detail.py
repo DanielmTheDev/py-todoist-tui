@@ -60,6 +60,7 @@ FORWARDED: Mapping[str, str] = {
     "R": "reminders",
     "e": "complete",
     "y": "copy_image",
+    "c": "copy_snippet",
     "delete": "delete",
     **{str(n): f"set_priority('P{n}')" for n in range(1, 5)},
 }
@@ -70,6 +71,7 @@ CARD_BINDINGS: list[BindingType] = [
     Binding(f"{FIRST_LINK}-{LAST_LINK}", "open_link", "Open link"),
     Binding("o", "open_link", "Open the first link"),
     Binding("y", "copy_image", "Copy the task's newest image"),
+    Binding("c", "copy_snippet", "Copy a `code` snippet"),
     Binding(",".join(CLOSE_KEYS), "close", "Close"),
 ]
 

@@ -145,3 +145,37 @@ def test_a_copy_that_fails_says_so_in_plain_words(
 
     with pytest.raises(ClipboardFailed, match=said):
         XclipClipboard(_FakeXclip({}), failing).copy(tmp_path / "a.png", "image/png")
+
+
+def test_copy_text_hands_the_text_to_xclip() -> None:
+    written: list[str] = []
+
+    XclipClipboard(_FakeXclip({}), xclip_text=written.append).copy_text("git fetch")
+
+    assert written == ["git fetch"]
+
+
+def test_copy_text_pipes_into_a_detached_xclip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No `-t`: xclip then serves every text target, UTF8_STRING included, which
+    is what a terminal asks for when pasting."""
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def run(argv: list[str], **kwargs: object) -> None:
+        calls.append((argv, kwargs))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    XclipClipboard().copy_text("ls ä")
+
+    ((argv, kwargs),) = calls
+    assert argv == ["xclip", "-selection", "clipboard", "-i"]
+    assert kwargs["input"] == "ls ä".encode()
+    assert kwargs["stdout"] is subprocess.DEVNULL
+    assert kwargs["stderr"] is subprocess.DEVNULL
+
+
+def test_a_text_copy_that_fails_says_so_in_plain_words() -> None:
+    def missing(text: str) -> None:
+        raise FileNotFoundError("xclip")
+
+    with pytest.raises(ClipboardFailed, match="xclip is not installed"):
+        XclipClipboard(_FakeXclip({}), xclip_text=missing).copy_text("ls")
