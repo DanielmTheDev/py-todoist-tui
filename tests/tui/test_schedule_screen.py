@@ -1,10 +1,12 @@
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import pytest
+from rich.text import Text
 from textual.app import App
 from textual.widgets import Input, Static
 
+from todoist_tui.domain.day_load import LoadLevel
 from todoist_tui.domain.deadline import Deadline
 from todoist_tui.domain.due import Due, DueText
 from todoist_tui.domain.schedule import Postpone
@@ -16,6 +18,7 @@ from todoist_tui.tui.screens.schedule import (
     rescheduled,
 )
 from todoist_tui.tui.screens.scrolling import ScrollBody
+from todoist_tui.tui.theme import load_styles
 
 _TUESDAY = datetime.date(2026, 7, 28)
 _NOW = datetime.datetime(2026, 7, 28, 14, 27)
@@ -32,9 +35,11 @@ class _Host(App[None]):
         allow_text: bool = False,
         current_text: str | None = None,
         now: datetime.datetime | None = None,
+        loads: Mapping[datetime.date, int] | None = None,
     ) -> None:
         super().__init__()
         self._now = now
+        self._loads = loads
         self._today = today
         self._on_result = on_result
         self._current = current
@@ -53,6 +58,7 @@ class _Host(App[None]):
                 allow_text=self._allow_text,
                 current_text=self._current_text,
                 now=self._now,
+                loads=self._loads,
             ),
             self._on_result,
         )
@@ -488,3 +494,60 @@ def test_deadline_start_falls_back_to_the_due_date(
     expected: datetime.date | None,
 ) -> None:
     assert deadline_start(deadline, due) == expected
+
+
+def _calendar_text(host: App[None]) -> Text:
+    content = host.screen.query_one("#schedule", Static).content
+    assert isinstance(content, Text)
+    return content
+
+
+@pytest.mark.anyio
+async def test_loads_summarise_the_highlighted_day() -> None:
+    loads = {_TUESDAY: 2, _TUESDAY + datetime.timedelta(days=2): 1}
+    host = _Host(_TUESDAY, lambda _: None, loads=loads)
+    async with host.run_test() as pilot:
+        await pilot.pause()
+        assert "Tue 28 Jul · 2 tasks" in _calendar_text(host).plain
+        await pilot.press("l")
+        assert "Wed 29 Jul · no tasks" in _calendar_text(host).plain
+        await pilot.press("l")
+        assert "Thu 30 Jul · 1 task" in _calendar_text(host).plain
+
+
+@pytest.mark.anyio
+async def test_without_loads_no_summary_line() -> None:
+    host = _Host(_TUESDAY, lambda _: None)
+    async with host.run_test() as pilot:
+        await pilot.pause()
+        assert "task" not in _calendar_text(host).plain
+
+
+@pytest.mark.anyio
+async def test_loads_tint_each_day_by_its_level() -> None:
+    heavy_day = datetime.date(2026, 7, 14)
+    host = _Host(_TUESDAY, lambda _: None, loads={heavy_day: 9})
+    async with host.run_test() as pilot:
+        await pilot.pause()
+        text = _calendar_text(host)
+        styles = load_styles(host.screen.query_one("#schedule", Static))
+
+        def color_of(day: int) -> object:
+            start = text.plain.index(f"{day:2d} ", text.plain.index("Mo Tu"))
+            return text.get_style_at_offset(host.console, start).color
+
+        assert color_of(14) == styles[LoadLevel.HEAVY].color
+        assert color_of(15) == styles[LoadLevel.FREE].color
+
+
+@pytest.mark.anyio
+async def test_the_cursor_day_keeps_its_load_tint() -> None:
+    host = _Host(_TUESDAY, lambda _: None, loads={_TUESDAY: 5})
+    async with host.run_test() as pilot:
+        await pilot.pause()
+        text = _calendar_text(host)
+        busy = load_styles(host.screen.query_one("#schedule", Static))[LoadLevel.BUSY]
+        start = text.plain.index("28", text.plain.index("Mo Tu"))
+        style = text.get_style_at_offset(host.console, start)
+        assert style.color == busy.color
+        assert style.reverse

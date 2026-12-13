@@ -13,6 +13,7 @@ from rich.style import Style
 from textual.theme import Theme
 from textual.widget import Widget
 
+from todoist_tui.domain.day_load import LoadLevel
 from todoist_tui.domain.priority import Priority
 
 ACCENT = "#89ddff"  # the one brand colour: cursor, links, matches, group labels
@@ -58,7 +59,24 @@ PRIORITY_CLASSES: Mapping[Priority, str] = {
     priority: f"priority--{priority.name.lower()}" for priority in _PRIORITY_TOKENS
 }
 
-PALETTE_CLASSES: frozenset[str] = TIER_CLASSES | frozenset(PRIORITY_CLASSES.values())
+# How full a calendar day is: free days recede, crowded ones borrow the
+# priority scale's warning and alarm colours.
+_LOAD_TOKENS = {
+    LoadLevel.FREE: "$text-disabled",
+    LoadLevel.LIGHT: "$text",
+    LoadLevel.BUSY: "$warning",
+    LoadLevel.HEAVY: "$text-error",
+}
+
+LOAD_CLASSES: Mapping[LoadLevel, str] = {
+    level: f"load--{level.value}" for level in LoadLevel
+}
+
+PALETTE_CLASSES: frozenset[str] = (
+    TIER_CLASSES
+    | frozenset(PRIORITY_CLASSES.values())
+    | frozenset(LOAD_CLASSES.values())
+)
 """Seeds each widget's own `COMPONENT_CLASSES` — see `TIER_CLASSES` for why the
 seeding is per widget rather than via a mixin."""
 
@@ -67,6 +85,7 @@ PALETTE_CSS = "\n".join(
     for name, token in [
         *((tier.value, token) for tier, token in _TIER_TOKENS.items()),
         *((PRIORITY_CLASSES[p], token) for p, token in _PRIORITY_TOKENS.items()),
+        *((LOAD_CLASSES[level], token) for level, token in _LOAD_TOKENS.items()),
     ]
 )
 """Every palette-aware widget carries this as its `DEFAULT_CSS`, so the colours
@@ -101,6 +120,11 @@ def priority_styles(widget: Widget) -> Mapping[Priority, Style]:
         priority: _foreground(widget, name)
         for priority, name in PRIORITY_CLASSES.items()
     }
+
+
+def load_styles(widget: Widget) -> Mapping[LoadLevel, Style]:
+    """The colour of a calendar day at each load level."""
+    return {level: _foreground(widget, name) for level, name in LOAD_CLASSES.items()}
 
 
 def _foreground(widget: Widget, name: str) -> Style:

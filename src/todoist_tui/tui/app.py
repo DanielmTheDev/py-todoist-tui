@@ -98,6 +98,7 @@ from todoist_tui.domain.clipboard import (
 from todoist_tui.domain.clock import Clock, SystemClock
 from todoist_tui.domain.comment import Attachment
 from todoist_tui.domain.creation import NewChild
+from todoist_tui.domain.day_load import day_loads
 from todoist_tui.domain.deadline import Deadline
 from todoist_tui.domain.due import Due, DueText
 from todoist_tui.domain.humanize import humanize_date
@@ -1185,11 +1186,15 @@ class TodoistApp(App[None]):
             "Failed to set priority",
         )
 
-    def action_set_due(self) -> None:
+    async def action_set_due(self) -> None:
         table = self.query_one(TaskTable)
         ids = self._targets(table)
         if not ids:  # empty table or cursor on a group header
             return
+        # the tasks being moved would otherwise weigh on the day they are leaving
+        loads = day_loads(
+            await self._repo.all_tasks(), excluding={TaskId(i) for i in ids}
+        )
         # one target keeps its date prefilled; a selection opens on a blank date
         row = next((r for r in self._visible if str(r.id) == ids[0]), None)
         single = row.due if len(ids) == 1 and row else None
@@ -1201,11 +1206,12 @@ class TodoistApp(App[None]):
                 allow_text=True,
                 current_text=single.string if single and single.is_recurring else None,
                 now=self._clock.now(),
+                loads=loads,
             ),
             lambda result: self._on_scheduled([TaskId(i) for i in ids], result),
         )
 
-    def action_set_deadline(self) -> None:
+    async def action_set_deadline(self) -> None:
         table = self.query_one(TaskTable)
         ids = self._targets(table)
         if not ids:  # empty table or cursor on a group header
@@ -1214,7 +1220,12 @@ class TodoistApp(App[None]):
         # one target opens on its deadline (else due); a selection on a blank date
         start = deadline_start(row.deadline, row.due) if len(ids) == 1 and row else None
         self._push(
-            ScheduleScreen(self._clock.today(), start, kind="deadline"),
+            ScheduleScreen(
+                self._clock.today(),
+                start,
+                kind="deadline",
+                loads=day_loads(await self._repo.all_tasks()),
+            ),
             lambda result: self._on_deadline([TaskId(i) for i in ids], result),
         )
 

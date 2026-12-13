@@ -1,14 +1,16 @@
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import ClassVar, Literal
 
+from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
+from todoist_tui.domain.day_load import LoadLevel, load_level
 from todoist_tui.domain.deadline import Deadline
 from todoist_tui.domain.due import Due, DueText
 from todoist_tui.domain.schedule import (
@@ -22,6 +24,7 @@ from todoist_tui.domain.schedule import (
     shift_month,
 )
 from todoist_tui.tui.screens.scrolling import ScrollBody, page_scrolled
+from todoist_tui.tui.theme import PALETTE_CLASSES, PALETTE_CSS, load_styles
 
 Kind = Literal["due", "deadline"]
 
@@ -94,6 +97,13 @@ _NAV = _VIM_NAV | {
 }
 
 
+class Calendar(Static):
+    """The month grid and its hints. Palette-aware, so day loads tint here."""
+
+    COMPONENT_CLASSES: ClassVar[set[str]] = set(PALETTE_CLASSES)
+    DEFAULT_CSS = PALETTE_CSS
+
+
 class ScheduleScreen(ModalScreen["DueResult | None"]):
     """Pick a due date: quick keys commit at once, or arrow the calendar and
     press enter. Escape cancels (dismisses None)."""
@@ -130,9 +140,12 @@ class ScheduleScreen(ModalScreen["DueResult | None"]):
         allow_text: bool = False,
         current_text: str | None = None,
         now: datetime.datetime | None = None,
+        loads: Mapping[datetime.date, int] | None = None,
     ) -> None:
         super().__init__()
         self._today = today
+        # open tasks per day; None hides the load tint and summary altogether
+        self._loads = loads
         # "in X" counts from the wall clock, so +/- stay off without one
         self._now = now if kind == "due" else None
         self._current = Due(current, current_time) if current else None
@@ -152,7 +165,7 @@ class ScheduleScreen(ModalScreen["DueResult | None"]):
         # the calendar is a dozen rows before the hints below it; the phrase box
         # scrolls with it rather than beside it, or a short terminal drops it
         with ScrollBody():
-            yield Static(self._content(), id="schedule")
+            yield Calendar(id="schedule")
             if self._allow_text:
                 yield Input(
                     value=self._current_text,
@@ -162,6 +175,9 @@ class ScheduleScreen(ModalScreen["DueResult | None"]):
                     select_on_focus=False,
                     id="due-text",
                 )
+
+    def on_mount(self) -> None:
+        self._refresh()  # the load tint resolves only once the calendar is mounted
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         text = event.value.strip()
@@ -238,7 +254,7 @@ class ScheduleScreen(ModalScreen["DueResult | None"]):
         return isinstance(self.focused, Input)
 
     def _refresh(self) -> None:
-        self.query_one("#schedule", Static).update(self._content())
+        self.query_one("#schedule", Calendar).update(self._content())
 
     def _content(self) -> Text:
         text = Text()
@@ -246,19 +262,18 @@ class ScheduleScreen(ModalScreen["DueResult | None"]):
         text.append(f"Set {label} — {self._cursor:%B %Y}\n\n", style="bold")
         text.append(f"{_HINT}\n\n")
         text.append(f"{_WEEKDAYS}\n", style="dim")
+        tints = load_styles(self.query_one("#schedule", Calendar))
         for week in month_weeks(self._cursor.year, self._cursor.month):
             for column, cell in enumerate(week):
                 if column:
                     text.append(" ")
                 if cell is None:
                     text.append("  ")
-                elif cell == self._cursor:
-                    text.append(f"{cell.day:2d}", style="reverse")
-                elif cell == self._today:
-                    text.append(f"{cell.day:2d}", style="bold underline")
                 else:
-                    text.append(f"{cell.day:2d}")
+                    text.append(f"{cell.day:2d}", style=self._day_style(cell, tints))
             text.append("\n")
+        if self._loads is not None:
+            text.append(f"\n{_load_summary(self._cursor, self._loads)}\n")
         if self._kind == "due":
             text.append(f"\n\n{self._time_line()}\n")
         else:
@@ -277,6 +292,16 @@ class ScheduleScreen(ModalScreen["DueResult | None"]):
         hint += "  enter pick  esc cancel"
         text.append(hint, style="dim")
         return text
+
+    def _day_style(self, day: datetime.date, tints: Mapping[LoadLevel, Style]) -> Style:
+        style = Style()
+        if self._loads is not None:
+            style = tints[load_level(self._loads.get(day, 0))]
+        if day == self._cursor:
+            return style + Style(reverse=True)
+        if day == self._today:
+            return style + Style(bold=True, underline=True)
+        return style
 
     def _time_line(self) -> Text:
         line = Text("Time: ", style="bold")
@@ -297,6 +322,12 @@ class ScheduleScreen(ModalScreen["DueResult | None"]):
         if parsed is not None:
             line.append(f"  → {parsed:%H:%M}", style="dim")
         return line
+
+
+def _load_summary(day: datetime.date, loads: Mapping[datetime.date, int]) -> str:
+    count = loads.get(day, 0)
+    tasks = "no tasks" if not count else f"{count} task{'s' if count > 1 else ''}"
+    return f"{day:%a %d %b} · {tasks}"
 
 
 def _offset_label(offset: datetime.timedelta) -> str:

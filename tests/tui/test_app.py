@@ -3160,6 +3160,34 @@ async def test_pressing_t_opens_schedule_screen() -> None:
 
 
 @pytest.mark.anyio
+async def test_schedule_picker_shows_the_day_load_without_the_moved_task() -> None:
+    tasks = [_row("Buy milk"), _row("Call mom"), _row("Pay rent")]
+    repo = FakeRepository(tasks, [Project(id="220", name="Errands")])
+    app = TodoistApp(repo, clock=FakeClock(_TODAY))
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("t")
+        await pilot.pause()
+        calendar = app.screen.query_one("#schedule", Static)
+        assert "Tue 21 Jul · 2 tasks" in str(calendar.render())
+
+
+@pytest.mark.anyio
+async def test_deadline_picker_shows_the_day_load_too() -> None:
+    repo = FakeRepository([_row("Buy milk")], [Project(id="220", name="Errands")])
+    app = TodoistApp(repo, clock=FakeClock(_TODAY))
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("d")
+        await pilot.pause()
+        calendar = app.screen.query_one("#schedule", Static)
+        # a deadline moves no due date, so the task still weighs on its own day
+        assert "Tue 21 Jul · 1 task" in str(calendar.render())
+
+
+@pytest.mark.anyio
 async def test_pressing_d_sets_a_deadline_and_shows_it() -> None:
     task = Task(
         id=TaskId("6X4"),
