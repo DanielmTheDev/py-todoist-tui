@@ -80,3 +80,20 @@ def test_a_gone_view_leaves_the_trail_on_the_visit_it_was_on() -> None:
     assert pruned.current == Visit("today")
     assert pruned.back() is None
     assert _forward(pruned).current == Visit("inbox")
+
+
+def test_moving_on_replaces_the_current_visit_keeping_the_trail() -> None:
+    # stepping a day view to the next day: back still leaves the day views at once
+    history = _walked("today", "day:2026-12-16").moved_to(Visit("day:2026-12-17"))
+    assert history.current == Visit("day:2026-12-17")
+    assert _back(history).current == Visit("today")
+    assert history.forward() is None
+
+
+def test_moving_on_from_the_middle_drops_what_lay_ahead() -> None:
+    history = _back(_walked("today", "inbox", "x")).moved_to(Visit("y"))
+    assert [v.view_key for v in history.visits] == ["today", "y"]
+
+
+def test_moving_on_from_nowhere_is_a_first_visit() -> None:
+    assert ViewHistory().moved_to(Visit("a")).current == Visit("a")

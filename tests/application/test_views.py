@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 from collections.abc import Sequence
+from dataclasses import replace
 
 import pytest
 
@@ -10,6 +11,8 @@ from todoist_tui.application.views import (
     TODAY,
     TaskRow,
     all_views,
+    day_in,
+    day_view,
     filter_view,
     load_view,
     project_view,
@@ -914,3 +917,48 @@ def test_views_that_are_one_project_keep_the_sibling_order() -> None:
     assert not INBOX.day_ordered
     assert not ALL.day_ordered
     assert not project_view(Project(id="9", name="Work")).day_ordered
+
+
+_WEDNESDAY = datetime.date(2026, 12, 16)
+
+
+@pytest.mark.anyio
+async def test_day_view_lists_the_tasks_due_that_day() -> None:
+    due_then = replace(_task("Dentist", "220"), due=Due(date=_WEDNESDAY))
+    other_day = _task("Buy milk", "220")
+    undated = replace(_task("Someday", "220"), due=None)
+    repo = FakeRepository(
+        [],
+        [],
+        [Project(id="220", name="Errands")],
+        all_tasks=[due_then, other_day, undated],
+    )
+
+    rows = await load_view(repo, day_view(_WEDNESDAY))
+
+    assert [row.content for row in rows] == ["Dentist"]
+
+
+def test_day_view_is_titled_by_its_date_and_keeps_only_that_day() -> None:
+    view = day_view(_WEDNESDAY)
+    row = TaskRow(TaskId("a"), "a", Priority.P4, Due(date=_WEDNESDAY), None)
+    assert view.title == "Wed 16 Dec"
+    assert view.day_ordered
+    assert view.keeps is not None
+    assert view.keeps(row, _WEDNESDAY)
+    assert not view.keeps(
+        replace(row, due=Due(date=_WEDNESDAY + datetime.timedelta(days=1))), _WEDNESDAY
+    )
+    assert not view.keeps(replace(row, due=None), _WEDNESDAY)
+
+
+def test_day_in_reads_the_date_back_from_a_day_key() -> None:
+    assert day_in(day_view(_WEDNESDAY).key) == _WEDNESDAY
+    assert day_in(TODAY.key) is None
+    assert day_in("day:garbage") is None
+
+
+def test_view_from_key_resolves_a_day() -> None:
+    view = view_from_key(day_view(_WEDNESDAY).key, _PROJECTS, _FILTERS)
+    assert view is not None
+    assert view.title == "Wed 16 Dec"

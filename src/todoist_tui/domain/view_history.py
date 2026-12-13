@@ -46,6 +46,14 @@ class ViewHistory:
         kept = self.visits[: self.index + 1] if self.visits else ()
         return ViewHistory((*kept, visit), len(kept))
 
+    def moved_to(self, visit: Visit) -> "ViewHistory":
+        """Swap the visit on screen for `visit`, as if it had been opened instead —
+        a step within one place, like a day view moving to the next day."""
+        if not self.visits:
+            return self.visit(visit)
+        kept = self.visits[: self.index]
+        return ViewHistory((*kept, visit), len(kept))
+
     def with_cursor(self, cursor_id: str | None) -> "ViewHistory":
         """Note where the cursor rests, so returning here puts it back."""
         here = self.current

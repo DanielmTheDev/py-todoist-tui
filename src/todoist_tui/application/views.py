@@ -89,6 +89,34 @@ INBOX = View("Inbox", "inbox", lambda repo: repo.inbox())
 ALL = View("All", "all", lambda repo: repo.all_tasks())
 
 
+_DAY_PREFIX = "day:"
+
+
+def day_view(day: datetime.date) -> View:
+    """One calendar day's tasks, like Today but for any date — for planning ahead."""
+
+    async def due_that_day(repo: TaskRepository) -> list[Task]:
+        return [t for t in await repo.all_tasks() if t.due and t.due.date == day]
+
+    return View(
+        f"{day:%a %d %b}",
+        f"{_DAY_PREFIX}{day.isoformat()}",
+        due_that_day,
+        keeps=lambda row, _today: row.due is not None and row.due.date == day,
+        day_ordered=True,
+    )
+
+
+def day_in(key: str) -> datetime.date | None:
+    """The date a day view's key names, or None for any other view."""
+    if not key.startswith(_DAY_PREFIX):
+        return None
+    try:
+        return datetime.date.fromisoformat(key[len(_DAY_PREFIX) :])
+    except ValueError:  # a hand-edited or corrupt stored key
+        return None
+
+
 def filter_view(f: Filter) -> View:
     """A view backed by a saved filter, evaluated server-side by its query."""
     return View(
@@ -184,7 +212,8 @@ def view_from_key(
     term = _term_in(key)
     if term is not None:
         return search_view(term)
-    return None
+    day = day_in(key)
+    return day_view(day) if day is not None else None
 
 
 def query_for_key(key: str, filters: list[Filter]) -> str | None:

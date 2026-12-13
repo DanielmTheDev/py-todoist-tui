@@ -77,6 +77,7 @@ from todoist_tui.tui.screens.arrange import ArrangeScreen
 from todoist_tui.tui.screens.comments import CommentsScreen
 from todoist_tui.tui.screens.compose import ComposeCommentScreen
 from todoist_tui.tui.screens.confirm import ConfirmScreen
+from todoist_tui.tui.screens.day_picker import DayPickerScreen
 from todoist_tui.tui.screens.detail import CARD_BINDINGS, FORWARDED, TaskDetailScreen
 from todoist_tui.tui.screens.draft import (
     DEADLINE_ICON,
@@ -10273,3 +10274,155 @@ async def test_the_snippet_picker_moves_with_j_k_and_picks_with_enter() -> None:
         await pilot.pause()
 
         assert clipboard.copied == ["b"]
+
+
+def _due_on(content: str, day: datetime.date) -> Task:
+    return replace(_row(content), due=Due(date=day))
+
+
+async def _open_day(pilot: Pilot[None], app: TodoistApp, *moves: str) -> None:
+    await pilot.press("T")
+    await pilot.pause()
+    await pilot.press(*moves, "enter")
+    await settled(app)
+    await pilot.pause()
+
+
+def _day_repo() -> FakeRepository:
+    tomorrow = _TODAY + datetime.timedelta(days=1)
+    return FakeRepository(
+        [_due_on("Today task", _TODAY)],
+        [Project(id="220", name="Errands")],
+        pool=[_due_on("Tomorrow task", tomorrow)],
+    )
+
+
+@pytest.mark.anyio
+async def test_shift_t_opens_the_calendar_and_enter_shows_that_day() -> None:
+    app = TodoistApp(_day_repo(), clock=FakeClock(_TODAY))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("T")
+        await pilot.pause()
+        assert isinstance(app.screen, DayPickerScreen)
+        # the calendar weighs today's task: it opens on today
+        calendar = app.screen.query_one("#calendar", Static)
+        assert "Tue 28 Jul · 1 task" in str(calendar.render())
+
+        await pilot.press("l", "enter")
+        await settled(app)
+        await pilot.pause()
+
+        assert "Wed 29 Jul" in _status(app)
+        table = app.query_one(DataTable[object])
+        assert table.row_count == 1
+        assert "Tomorrow task" in str(_cell(table, 0, "Task"))
+
+
+@pytest.mark.anyio
+async def test_brackets_step_a_day_view_a_day_at_a_time() -> None:
+    app = TodoistApp(_day_repo(), clock=FakeClock(_TODAY))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_day(pilot, app)
+        assert "Tue 28 Jul" in _status(app)
+
+        await pilot.press("]")
+        await settled(app)
+        await pilot.pause()
+        assert "Wed 29 Jul" in _status(app)
+
+        await pilot.press("[", "[")
+        await settled(app)
+        await pilot.pause()
+        assert "Mon 27 Jul" in _status(app)
+
+
+@pytest.mark.anyio
+async def test_brackets_do_nothing_outside_a_day_view() -> None:
+    app = TodoistApp(_day_repo(), clock=FakeClock(_TODAY))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("]")
+        await settled(app)
+        await pilot.pause()
+        assert "Today" in _status(app)
+
+
+@pytest.mark.anyio
+async def test_back_leaves_the_day_views_in_one_step() -> None:
+    app = TodoistApp(_day_repo(), clock=FakeClock(_TODAY))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_day(pilot, app)
+        await pilot.press("]", "]")
+        await settled(app)
+
+        await pilot.press("alt+h")
+        await settled(app)
+        await pilot.pause()
+        assert "Today" in _status(app)
+
+
+@pytest.mark.anyio
+async def test_the_calendar_opens_on_the_day_view_being_shown() -> None:
+    app = TodoistApp(_day_repo(), clock=FakeClock(_TODAY))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_day(pilot, app, "j")
+        await pilot.press("T")
+        await pilot.pause()
+        calendar = app.screen.query_one("#calendar", Static)
+        assert "Tue 04 Aug" in str(calendar.render())
+
+
+@pytest.mark.anyio
+async def test_a_in_a_day_view_gives_the_new_task_that_date() -> None:
+    repo = _day_repo()
+    app = TodoistApp(repo, clock=FakeClock(_TODAY))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_day(pilot, app, "l")
+        await pilot.press("a")
+        await pilot.pause()
+        await _type(pilot, "new")
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        await settled(app)
+        await pilot.pause()
+
+        assert _added(repo).due == Due(date=_TODAY + datetime.timedelta(days=1))
+
+
+@pytest.mark.anyio
+async def test_a_task_rescheduled_off_the_day_leaves_its_day_view() -> None:
+    repo = GatedRefreshRepository(
+        [_due_on("Today task", _TODAY)], [Project(id="220", name="Errands")]
+    )
+    repo.release.set()
+    app = TodoistApp(repo, clock=FakeClock(_TODAY))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_day(pilot, app)
+        repo.release.clear()  # block the sync so we observe the optimistic state
+
+        await pilot.press("t")
+        await pilot.pause()
+        await pilot.press("m")
+        await pilot.pause()
+        assert app.query_one(DataTable[object]).row_count == 0
+
+
+@pytest.mark.anyio
+async def test_picking_a_day_from_a_day_view_keeps_back_one_step() -> None:
+    app = TodoistApp(_day_repo(), clock=FakeClock(_TODAY))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _open_day(pilot, app)
+        await _open_day(pilot, app, "l")
+        assert "Wed 29 Jul" in _status(app)
+
+        await pilot.press("alt+h")
+        await settled(app)
+        await pilot.pause()
+        assert "Today" in _status(app)

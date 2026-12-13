@@ -68,6 +68,8 @@ from todoist_tui.application.views import (
     TaskRow,
     View,
     all_views,
+    day_in,
+    day_view,
     load_view,
     prune,
     query_for_key,
@@ -154,6 +156,7 @@ from todoist_tui.tui.screens.arrange import ArrangeScreen, Mode
 from todoist_tui.tui.screens.comments import CommentRequest, CommentsScreen
 from todoist_tui.tui.screens.compose import ComposeCommentScreen
 from todoist_tui.tui.screens.confirm import ConfirmScreen
+from todoist_tui.tui.screens.day_picker import DayPickerScreen
 from todoist_tui.tui.screens.detail import (
     CARD_BINDINGS,
     FORWARDED,
@@ -446,6 +449,9 @@ class TodoistApp(App[None]):
         Binding("s", "arrange_sort", "Sort", show=False),
         Binding("r", "refresh", "Refresh", show=False),
         Binding("t", "set_due", "Due", show=False),
+        Binding("T", "upcoming", "Calendar: open a day", show=False),
+        Binding("left_square_bracket", "step_day(-1)", "Previous day", show=False),
+        Binding("right_square_bracket", "step_day(1)", "Next day", show=False),
         Binding("d", "set_deadline", "Deadline", show=False),
         Binding("v", "move_task", "Move", show=False),
         # `n` for nest; `V` stays bound for the fingers that learned it
@@ -1211,6 +1217,34 @@ class TodoistApp(App[None]):
             lambda result: self._on_scheduled([TaskId(i) for i in ids], result),
         )
 
+    async def action_upcoming(self) -> None:
+        today = self._clock.today()
+        self._push(
+            DayPickerScreen(
+                today,
+                day_in(self._view.key) or today,
+                day_loads(await self._repo.all_tasks()),
+            ),
+            self._open_day,
+        )
+
+    def _open_day(self, day: datetime.date | None) -> None:
+        if day is None:  # cancelled
+            return
+        view = day_view(day)
+        self._land_next(view, None, None)
+        if day_in(self._view.key) is None:
+            self._navigate(view, None)
+            return
+        # day to day is a move within one place: back leaves the day views at once
+        self._history = self._history.moved_to(Visit(view.key))
+        self._show(view, None)
+
+    def action_step_day(self, offset: int) -> None:
+        day = day_in(self._view.key)
+        if day is not None:  # only a day view has a next day
+            self._open_day(day + datetime.timedelta(days=offset))
+
     async def action_set_deadline(self) -> None:
         table = self.query_one(TaskTable)
         ids = self._targets(table)
@@ -1347,12 +1381,15 @@ class TodoistApp(App[None]):
         row = self._cursor_row()
         self._open_add(
             "New task",
-            replace(self._lands_beside(row), due=self._today_if_in_today()),
+            replace(self._lands_beside(row), due=self._due_for_new_task()),
         )
 
-    def _today_if_in_today(self) -> Due | None:
-        """The due a new task needs to show up in the Today it was written in."""
-        return Due(date=self._clock.today()) if self._view.key == TODAY.key else None
+    def _due_for_new_task(self) -> Due | None:
+        """The due a new task needs to show up in the day view it was written in."""
+        if self._view.key == TODAY.key:
+            return Due(date=self._clock.today())
+        day = day_in(self._view.key)
+        return Due(date=day) if day is not None else None
 
     def action_add_inbox_task(self) -> None:
         """A capture: the editor opens on nothing the cursor stands in, so the
@@ -2013,7 +2050,7 @@ class TodoistApp(App[None]):
         draft = replace(
             self._lands_beside(first),
             parent_id=first.parent_id,
-            due=self._today_if_in_today(),
+            due=self._due_for_new_task(),
         )
         heading = f"Collect {len(rows)} under a new parent"
         self._push(
