@@ -1,6 +1,8 @@
 import asyncio
-from collections.abc import Awaitable, Callable
+import datetime
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import ClassVar, cast
 
 from textual import events
@@ -58,6 +60,9 @@ class Catalog:
     parents: Callable[[], Awaitable[list[TaskRow]]]
     labels: Callable[[], Awaitable[list[str]]]
     clipboard: Clipboard
+    # open tasks per day; True leaves out the tasks being edited, as a new due
+    # date takes them off their day
+    loads: Callable[[bool], Awaitable[Mapping[datetime.date, int]]]
 
 
 class TitleInput(Input):
@@ -212,7 +217,10 @@ class TaskEditScreen(ModalScreen["TaskDraft | None"]):
         rows = shortcut_rows(self.BINDINGS, _UNBOUND, VIM_KEYS)
         self._app.push_screen(HelpScreen(rows))
 
-    def action_set_due(self) -> None:
+    async def action_set_due(self) -> None:
+        loads = await self._load(partial(self._catalog.loads, True), "tasks")
+        if loads is None:
+            return
         due = self._draft.due if isinstance(self._draft.due, Due) else None
         self._pick(
             ScheduleScreen(
@@ -222,18 +230,23 @@ class TaskEditScreen(ModalScreen["TaskDraft | None"]):
                 allow_text=True,
                 current_text=due.string if due and due.is_recurring else None,
                 now=self._clock.now(),
+                loads=loads,
             ),
             lambda result: replace(
                 self._draft, due=rescheduled(result, self._draft.due)
             ),
         )
 
-    def action_set_deadline(self) -> None:
+    async def action_set_deadline(self) -> None:
+        loads = await self._load(partial(self._catalog.loads, False), "tasks")
+        if loads is None:
+            return
         self._pick(
             ScheduleScreen(
                 self._clock.today(),
                 deadline_start(self._draft.deadline, self._draft.due),
                 kind="deadline",
+                loads=loads,
             ),
             # the deadline screen carries a date-only Due; map it to a Deadline
             lambda result: replace(
@@ -328,8 +341,13 @@ class TaskEditScreen(ModalScreen["TaskDraft | None"]):
             if saved is not None:  # a cancelled editor changes nothing
                 onto(saved)
 
+        def staying(_: bool) -> Awaitable[Mapping[datetime.date, int]]:
+            # a subtask never weighs on a day, and its parent stays where it is
+            return self._catalog.loads(False)
+
+        catalog = replace(self._catalog, loads=staying)
         self._app.push_screen(
-            TaskEditScreen(draft, self._clock, self._catalog, heading, nests=False),
+            TaskEditScreen(draft, self._clock, catalog, heading, nests=False),
             written,
         )
 

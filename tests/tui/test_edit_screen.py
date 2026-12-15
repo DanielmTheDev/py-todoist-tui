@@ -78,6 +78,7 @@ def _catalog(
     labels: list[str] | None = None,
     fails: str | None = None,
     clipboard: "FakeClipboard | None" = None,
+    loads: dict[bool, dict[datetime.date, int]] | None = None,
 ) -> Catalog:
     async def move_targets() -> tuple[list[Project], list[Section]]:
         if fails == "projects":
@@ -90,8 +91,15 @@ def _catalog(
     async def all_labels() -> list[str]:
         return labels or []
 
+    async def day_loads(leaving: bool) -> dict[datetime.date, int]:
+        return (loads or {}).get(leaving, {})
+
     return Catalog(
-        move_targets, all_parents, all_labels, clipboard or FakeClipboard(None)
+        move_targets,
+        all_parents,
+        all_labels,
+        clipboard or FakeClipboard(None),
+        day_loads,
     )
 
 
@@ -450,6 +458,30 @@ async def test_alt_t_picks_a_due_date_into_the_draft() -> None:
         assert edited == [
             TaskDraft("Buy milk", "", due=Due(date=datetime.date(2026, 8, 20)))
         ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("keys", "leaving"),
+    [
+        (["alt+t"], True),  # a new due takes the task off its old day
+        (["alt+d"], False),  # a deadline moves no due date
+        (["alt+a", "alt+t"], False),  # the parent a subtask hangs off stays put
+    ],
+)
+async def test_date_pickers_tint_days_by_the_load_they_leave_behind(
+    keys: list[str], leaving: bool
+) -> None:
+    loads = {leaving: {TODAY: 3}, not leaving: {TODAY: 9}}
+    host = _Host("Buy milk", "", lambda _: None, catalog=_catalog(loads=loads))
+    async with host.run_test() as pilot:
+        await pilot.pause()
+        for key in keys:
+            await pilot.press(key)
+            await pilot.pause()
+        await pilot.pause()
+        calendar = host.screen.query_one("#schedule", Static)
+        assert "Wed 19 Aug · 3 tasks" in str(calendar.render())
 
 
 @pytest.mark.anyio

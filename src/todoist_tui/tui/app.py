@@ -1197,10 +1197,7 @@ class TodoistApp(App[None]):
         ids = self._targets(table)
         if not ids:  # empty table or cursor on a group header
             return
-        # the tasks being moved would otherwise weigh on the day they are leaving
-        loads = day_loads(
-            await self._repo.all_tasks(), excluding={TaskId(i) for i in ids}
-        )
+        loads = await self._day_loads(set(ids))
         # one target keeps its date prefilled; a selection opens on a blank date
         row = next((r for r in self._visible if str(r.id) == ids[0]), None)
         single = row.due if len(ids) == 1 and row else None
@@ -1258,7 +1255,8 @@ class TodoistApp(App[None]):
                 self._clock.today(),
                 start,
                 kind="deadline",
-                loads=day_loads(await self._repo.all_tasks()),
+                # a deadline moves no due date: the tasks still weigh on their day
+                loads=await self._day_loads(set()),
             ),
             lambda result: self._on_deadline([TaskId(i) for i in ids], result),
         )
@@ -1453,6 +1451,7 @@ class TodoistApp(App[None]):
             parents=partial(self._parent_candidates, set(editing)),
             labels=self._label_names,
             clipboard=self._clipboard_images,
+            loads=lambda leaving: self._day_loads(set(editing) if leaving else set()),
         )
 
     async def _move_targets(self) -> tuple[list[Project], list[Section]]:
@@ -1462,6 +1461,11 @@ class TodoistApp(App[None]):
         candidates = await load_view(self._repo, ALL)
         blocked = with_subtrees(candidates, blocked_by)
         return [row for row in candidates if str(row.id) not in blocked]
+
+    async def _day_loads(self, leaving: set[str]) -> dict[datetime.date, int]:
+        """Open tasks per day, without those about to leave theirs."""
+        excluding = {TaskId(i) for i in leaving}
+        return day_loads(await self._repo.all_tasks(), excluding=excluding)
 
     async def _label_names(self) -> list[str]:
         return [label.name for label in await self._repo.labels()]

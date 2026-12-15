@@ -41,7 +41,11 @@ class _NoClipboard:
         raise AssertionError("the editor copies nothing")
 
 
-EMPTY = Catalog(_no_targets, _no_parents, _no_labels, _NoClipboard())
+async def _no_loads(leaving: bool) -> dict[datetime.date, int]:
+    return {}
+
+
+EMPTY = Catalog(_no_targets, _no_parents, _no_labels, _NoClipboard(), _no_loads)
 
 
 class _Host(App[None]):
